@@ -1,0 +1,11 @@
+mkdir "D:\Projetos\Java\Horas_Extras"
+cd "D:\Projetos\Java\Horas_Extras"
+git init
+@"
+dist/
+release/
+stage/
+*.class
+*.jar
+horas_extras.dat
+"@ | Out-File -Encoding utf8 .gitignore
