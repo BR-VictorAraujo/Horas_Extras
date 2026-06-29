@@ -284,10 +284,10 @@ class EntriesPanel extends JPanel {
             tableModel.addRow(new Object[]{
                 e.getDate().format(dateFmt),
                 e.isDebit() ? "Débito" : "Crédito",
-                e.getTicketNumber(),
-                e.getClientName(),
-                e.getStartTime().format(timeFmt),
-                e.getEndTime().format(timeFmt),
+                e.isDebit() ? "—" : e.getTicketNumber(),
+                e.isDebit() ? "—" : e.getClientName(),
+                e.isDebit() ? "—" : e.getStartTime().format(timeFmt),
+                e.isDebit() ? "—" : e.getEndTime().format(timeFmt),
                 String.format("%s%.1f h", sinal, e.getHoursWorked()),
                 e.getNotes()
             });
@@ -344,10 +344,8 @@ class EntryForm extends JDialog {
     // Padrão opcional — usado apenas se quiser reativar a validação no futuro
     // private static final Pattern TICKET_PATTERN = Pattern.compile("^NWSD-\\d{4}$");
 
-    private final JComboBox<String> comboType = new JComboBox<>(new String[]{
-        "Crédito (horas extras trabalhadas)",
-        "Débito (horas utilizadas / compensação)"
-    });
+    private final EntryType type;
+
     private final JTextField fieldClient   = new JTextField(25);
     private final JTextField fieldTicket   = new JTextField(12);
     private final JTextField fieldDate     = new JTextField(10);
@@ -358,9 +356,11 @@ class EntryForm extends JDialog {
     private OvertimeEntry result = null;
 
     public EntryForm(JFrame parent, OvertimeEntry existing, EntryType defaultType) {
-        super(parent, existing == null
-            ? (defaultType == EntryType.DEBITO ? "Novo Débito de Horas" : "Novo Lançamento (Crédito)")
-            : "Editar Lançamento", true);
+        super(parent, "", true);
+        this.type = existing != null ? existing.getType() : (defaultType == null ? EntryType.CREDITO : defaultType);
+        setTitle(existing == null
+            ? (type == EntryType.DEBITO ? "Novo Débito de Horas" : "Novo Lançamento (Crédito)")
+            : (type == EntryType.DEBITO ? "Editar Débito de Horas" : "Editar Lançamento (Crédito)"));
         setResizable(false);
 
         SpinnerNumberModel hoursModel = new SpinnerNumberModel(1.0, 0.5, 24.0, 0.5);
@@ -378,15 +378,22 @@ class EntryForm extends JDialog {
         fc.insets = new Insets(6, 0, 6, 0);
         fc.gridwidth = GridBagConstraints.REMAINDER;
 
-        Object[][] rows = {
-            {"Tipo *",                   comboType},
-            {"Cliente *",                fieldClient},
-            {"Chamado (NWSD-XXXX)",      fieldTicket},   // campo opcional
-            {"Data * (dd/MM/yyyy)",      fieldDate},
-            {"Horário início * (HH:mm)", fieldStart},
-            {"Horas *",                  spinnerHours},
-            {"Observação",               fieldNotes}
-        };
+        // Débito é só "usei X horas do banco" — sem cliente, chamado ou horário.
+        // Crédito mantém todos os campos (é um registro de horas extras trabalhadas).
+        Object[][] rows = (type == EntryType.DEBITO)
+            ? new Object[][]{
+                {"Data * (dd/MM/yyyy)",            fieldDate},
+                {"Tempo utilizado (horas) *",      spinnerHours},
+                {"Observação (ex: fui ao médico)", fieldNotes}
+              }
+            : new Object[][]{
+                {"Cliente *",                fieldClient},
+                {"Chamado (NWSD-XXXX)",      fieldTicket},   // campo opcional
+                {"Data * (dd/MM/yyyy)",      fieldDate},
+                {"Horário início * (HH:mm)", fieldStart},
+                {"Horas *",                  spinnerHours},
+                {"Observação",               fieldNotes}
+              };
 
         for (Object[] row : rows) {
             lc.gridy = form.getComponentCount() / 2;
@@ -398,7 +405,6 @@ class EntryForm extends JDialog {
         DateTimeFormatter dateFmt = DateTimeFormatter.ofPattern("dd/MM/yyyy");
         DateTimeFormatter timeFmt = DateTimeFormatter.ofPattern("HH:mm");
         if (existing != null) {
-            comboType.setSelectedIndex(existing.isDebit() ? 1 : 0);
             fieldClient.setText(existing.getClientName());
             fieldTicket.setText(existing.getTicketNumber());
             fieldDate.setText(existing.getDate().format(dateFmt));
@@ -406,7 +412,6 @@ class EntryForm extends JDialog {
             spinnerHours.setValue(existing.getHoursWorked());
             fieldNotes.setText(existing.getNotes());
         } else {
-            comboType.setSelectedIndex(defaultType == EntryType.DEBITO ? 1 : 0);
             fieldDate.setText(LocalDate.now().format(dateFmt));
         }
 
@@ -440,19 +445,29 @@ class EntryForm extends JDialog {
     }
 
     private void save() {
-        EntryType type   = comboType.getSelectedIndex() == 1 ? EntryType.DEBITO : EntryType.CREDITO;
-        String client    = fieldClient.getText().trim();
-        String ticket    = fieldTicket.getText().trim();
-        String dateStr   = fieldDate.getText().trim();
-        String startStr  = fieldStart.getText().trim();
-        double hours     = (Double) spinnerHours.getValue();
-        String notes     = fieldNotes.getText().trim();
+        String dateStr = fieldDate.getText().trim();
+        double hours    = (Double) spinnerHours.getValue();
+        String notes    = fieldNotes.getText().trim();
 
-        // Chamado não é obrigatório
-        if (client.isEmpty() || dateStr.isEmpty() || startStr.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "Preencha todos os campos obrigatórios (*).",
-                "Validação", JOptionPane.WARNING_MESSAGE);
-            return;
+        String client, ticket, startStr;
+        if (type == EntryType.DEBITO) {
+            // Débito não tem cliente/chamado/horário — só data, horas e observação.
+            client   = "";
+            ticket   = "";
+            startStr = "00:00";
+            if (dateStr.isEmpty()) {
+                JOptionPane.showMessageDialog(this, "Preencha a data.", "Validação", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+        } else {
+            client   = fieldClient.getText().trim();
+            ticket   = fieldTicket.getText().trim();
+            startStr = fieldStart.getText().trim();
+            if (client.isEmpty() || dateStr.isEmpty() || startStr.isEmpty()) {
+                JOptionPane.showMessageDialog(this, "Preencha todos os campos obrigatórios (*).",
+                    "Validação", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
         }
 
         LocalDate date;
@@ -524,10 +539,10 @@ class PdfGenerator {
             String[] cells = new String[]{
                 e.getDate().format(dateFmt),
                 debit ? "Débito" : "Crédito",
-                e.getTicketNumber(),
-                truncate(e.getClientName(), 20),
-                e.getStartTime().format(timeFmt),
-                e.getEndTime().format(timeFmt),
+                debit ? "—" : e.getTicketNumber(),
+                debit ? "—" : truncate(e.getClientName(), 20),
+                debit ? "—" : e.getStartTime().format(timeFmt),
+                debit ? "—" : e.getEndTime().format(timeFmt),
                 String.format("%s%.1f h", sinal, e.getHoursWorked()),
                 truncate(e.getNotes(), 30)
             };
@@ -535,7 +550,8 @@ class PdfGenerator {
 
             saldo += e.getSignedHours();
             if (debit) debitTotal += e.getHoursWorked(); else creditTotal += e.getHoursWorked();
-            byClient.merge(e.getClientName(), e.getSignedHours(), Double::sum);
+            if (!e.getClientName().isEmpty())
+                byClient.merge(e.getClientName(), e.getSignedHours(), Double::sum);
             if (!e.getTicketNumber().isEmpty())
                 byTicket.merge(e.getTicketNumber(), e.getSignedHours(), Double::sum);
         }
@@ -937,9 +953,12 @@ class ReportPanel extends JPanel {
             Map<String, Double> byTicket = new LinkedHashMap<>();
 
             for (OvertimeEntry e : lastList) {
-                String client = e.getClientName().length() > 18
+                String client = e.isDebit() ? "—" : (e.getClientName().length() > 18
                     ? e.getClientName().substring(0, 17) + "…"
-                    : e.getClientName();
+                    : e.getClientName());
+                String chamado = e.isDebit() ? "—" : e.getTicketNumber();
+                String inicio  = e.isDebit() ? "—" : e.getStartTime().format(timeFmt);
+                String termino = e.isDebit() ? "—" : e.getEndTime().format(timeFmt);
                 String obs = e.getNotes().length() > 30
                     ? e.getNotes().substring(0, 29) + "…"
                     : e.getNotes();
@@ -948,17 +967,18 @@ class ReportPanel extends JPanel {
                 sb.append(String.format("  %-12s %-8s %-12s %-20s %-8s %-8s %6s%1.1f h  %s%n",
                     e.getDate().format(dateFmt),
                     e.isDebit() ? "Débito" : "Crédito",
-                    e.getTicketNumber(),
+                    chamado,
                     client,
-                    e.getStartTime().format(timeFmt),
-                    e.getEndTime().format(timeFmt),
+                    inicio,
+                    termino,
                     sinal,
                     e.getHoursWorked(),
                     obs));
 
                 saldo += e.getSignedHours();
                 if (e.isDebit()) debitTotal += e.getHoursWorked(); else creditTotal += e.getHoursWorked();
-                byClient.merge(e.getClientName(), e.getSignedHours(), Double::sum);
+                if (!e.getClientName().isEmpty())
+                    byClient.merge(e.getClientName(), e.getSignedHours(), Double::sum);
                 if (!e.getTicketNumber().isEmpty())
                     byTicket.merge(e.getTicketNumber(), e.getSignedHours(), Double::sum);
             }
