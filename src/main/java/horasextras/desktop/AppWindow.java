@@ -56,6 +56,17 @@ public final class AppWindow {
         }
     }
 
+    /** Traz para a frente a janela cujo título começa ou termina com {@code title}. */
+    public static void activate(String title) {
+        try {
+            new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
+                "$w = New-Object -ComObject WScript.Shell; [void]$w.AppActivate('" + title.replace("'", "''") + "')")
+                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor();
+        } catch (Exception e) {
+            LOG.log(Level.WARNING, "Não foi possível ativar a janela", e);
+        }
+    }
+
     public static void openBrowser(String url) {
         try {
             if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {

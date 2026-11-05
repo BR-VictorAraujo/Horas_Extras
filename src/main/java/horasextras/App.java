@@ -55,13 +55,11 @@ public final class App {
         boolean useBrowser = has(args, "--browser") || "browser".equalsIgnoreCase(config.getProperty("window", "").trim());
         Path profile = dataDir.resolve("janela");
 
-        // Já está aberto? Apenas mostra outra janela.
-        for (int p = basePort; p < basePort + 10; p++) {
-            if (isOurServer(p)) {
-                LOG.info("Instância já em execução na porta " + p);
-                if (!headless) showUi(localUrl(p), profile, useBrowser);
-                return;
-            }
+        // Instância única por pasta de dados: um segundo clique (ou duplo clique repetido) só traz a janela para a frente.
+        if (!acquireInstanceLock(dataDir)) {
+            LOG.info("Já existe uma instância usando " + dataDir);
+            if (!headless) bringExistingToFront(basePort, useBrowser);
+            return;
         }
 
         DataStore store;
@@ -92,23 +90,34 @@ public final class App {
             ControlWindow.show(url, dataDir, server);
             return;
         }
-        Thread watcher = new Thread(() -> watch(window.get(), url, dataDir, server), "janela");
+        Thread watcher = new Thread(() -> watch(window.get(), profile, url, dataDir, server), "janela");
         watcher.setDaemon(false);
         watcher.start();
     }
 
-    /** Encerra o programa quando a janela é fechada. */
-    private static void watch(Process window, String url, Path dataDir, WebServer server) {
-        long started = System.currentTimeMillis();
+    /**
+     * Encerra o programa quando a janela é fechada. O Edge/Chrome mantém o arquivo {@code lockfile} do perfil
+     * aberto (e bloqueado) enquanto houver janela; isso funciona mesmo quando o navegador reinicia o próprio
+     * processo ao abrir (comum na primeira execução de um perfil novo).
+     */
+    private static void watch(Process window, Path profile, String url, Path dataDir, WebServer server) {
+        Path lock = profile.resolve("lockfile");
         try {
-            window.waitFor();
+            long deadline = System.currentTimeMillis() + 20_000;
+            while (!browserRunning(lock) && System.currentTimeMillis() < deadline) Thread.sleep(300);
+            if (!browserRunning(lock)) {
+                // não foi possível acompanhar a janela: oferece a janela de controle para encerrar
+                LOG.info("Janela não detectada; usando janela de controle");
+                ControlWindow.show(url, dataDir, server);
+                return;
+            }
+            int misses = 0;
+            while (misses < 3) {   // três verificações seguidas sem navegador = janela fechada
+                Thread.sleep(1000);
+                misses = browserRunning(lock) ? 0 : misses + 1;
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        }
-        if (System.currentTimeMillis() - started < 4000) {
-            // a janela foi entregue a um navegador já aberto com o mesmo perfil: não dá para acompanhar o fechamento
-            LOG.info("Janela entregue a outro processo; usando janela de controle");
-            ControlWindow.show(url, dataDir, server);
             return;
         }
         LOG.info("Janela fechada; encerrando");
@@ -116,12 +125,48 @@ public final class App {
         System.exit(0);
     }
 
-    private static void showUi(String url, Path profile, boolean useBrowser) {
-        if (!useBrowser) {
-            Optional<Path> b = AppWindow.findBrowser();
-            if (b.isPresent() && AppWindow.open(b.get(), url, profile).isPresent()) return;
+    /** O navegador está aberto se o lockfile existe e não pode ser removido (está em uso). */
+    private static boolean browserRunning(Path lock) {
+        if (!Files.exists(lock)) return false;
+        try {
+            Files.delete(lock);   // só consegue apagar se nenhum processo estiver usando o perfil
+            return false;
+        } catch (IOException e) {
+            return true;
         }
-        AppWindow.openBrowser(url);
+    }
+
+    /** Mantida aberta durante toda a execução; o sistema a libera quando o processo termina. */
+    private static java.nio.channels.FileLock instanceLock;
+
+    private static boolean acquireInstanceLock(Path dataDir) {
+        try {
+            java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(dataDir.resolve(".instancia.lock"),
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE);
+            instanceLock = ch.tryLock();
+            if (instanceLock == null) ch.close();
+            return instanceLock != null;
+        } catch (java.nio.channels.OverlappingFileLockException e) {
+            return false;
+        } catch (IOException e) {
+            LOG.log(Level.WARNING, "Trava de instância indisponível", e);
+            return true;   // sem trava, segue normalmente
+        }
+    }
+
+    /** Aguarda a outra instância terminar de abrir e traz a janela dela para a frente. */
+    private static void bringExistingToFront(int basePort, boolean useBrowser) {
+        long deadline = System.currentTimeMillis() + 20_000;
+        while (System.currentTimeMillis() < deadline) {
+            for (int p = basePort; p < basePort + 10; p++) {
+                if (isOurServer(p)) {
+                    if (useBrowser) AppWindow.openBrowser(localUrl(p));
+                    else AppWindow.activate(NAME);
+                    return;
+                }
+            }
+            try { Thread.sleep(500); } catch (InterruptedException e) { return; }
+        }
     }
 
     private static int start(WebServer server, int basePort) throws IOException {
