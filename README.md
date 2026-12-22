@@ -4,10 +4,10 @@ Programa desktop para apontamento **pessoal** de horas extras. Cada pessoa insta
 
 ## Instalação
 
-Use um dos arquivos de `release\2.0.0\`. Nenhum dos dois exige Java instalado:
+Use um dos arquivos de `release\2.0.1\`. Nenhum dos dois exige Java instalado:
 
-- **`HorasExtras-2.0.0-Instalador.exe`** (recomendado). Permite escolher a pasta e cria os atalhos no menu Iniciar e, se quiser, na área de trabalho. Por padrão não pede senha de administrador.
-- **`HorasExtras-2.0.0-portatil.zip`**. É só descompactar em qualquer pasta e abrir o `HorasExtras.exe`.
+- **`HorasExtras-2.0.1-Instalador.exe`** (recomendado). Permite escolher a pasta e cria os atalhos no menu Iniciar e, se quiser, na área de trabalho. Não pede senha de administrador. Para atualizar, feche o programa e rode o instalador novo por cima. As etapas ficam registradas em `%ProgramData%\HorasExtras\logs\instalador\`.
+- **`HorasExtras-2.0.1-portatil.zip`**. É só descompactar em qualquer pasta e abrir o `HorasExtras.exe`.
 
 O programa abre numa janela própria, usando o Microsoft Edge que já vem no Windows. Fechar a janela encerra o programa. Se o Edge não estiver disponível, ele abre no navegador padrão junto com uma pequena janela de controle.
 

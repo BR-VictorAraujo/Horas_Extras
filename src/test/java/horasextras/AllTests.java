@@ -58,6 +58,7 @@ public final class AllTests {
         test("backup: automático diário", AllTests::dailyBackup);
         test("exportação CSV: separador, BOM e proteção contra fórmulas", AllTests::csvExport);
         test("exportação PDF: gera arquivo válido com várias páginas", AllTests::pdfExport);
+        test("exportação PDF: descrição longa não é cortada", AllTests::pdfLongDescription);
         System.out.printf("%n%d teste(s) aprovados, %d com falha%n", passed, failed);
         if (failed > 0) System.exit(1);
     }
@@ -336,6 +337,26 @@ public final class AllTests {
         check(all.contains("/Count 3") || all.contains("/Count 4"), "várias páginas");
         String txt = new String(ReportExporter.reportTxt(env.reports.report(ReportService.Filter.all())), StandardCharsets.UTF_8);
         check(txt.contains("Saldo acumulado: +70h00"), "texto com saldo");
+    }
+
+    /** Mesma quantidade de lançamentos: com descrições longas, as linhas crescem e ocupam mais páginas. */
+    static void pdfLongDescription() throws Exception {
+        check(pdfPages("Curta") == 1, "descrições curtas cabem em uma página");
+        check(pdfPages("Alinhamento com o integrador que se estendeu além do previsto. ".repeat(7)) > 1,
+            "descrições longas ocupam mais linhas");
+    }
+
+    static int pdfPages(String description) throws Exception {
+        Env env = new Env();
+        LocalDate d = LocalDate.of(2026, 1, 5);
+        for (int i = 0; i < 12; i++, d = d.plusDays(3)) {
+            Map<String, Object> e = new java.util.HashMap<>(env.credit(d.toString(), "18:00", "19:00", 0));
+            e.put("description", description);
+            env.service.create(e);
+        }
+        var bos = new java.io.ByteArrayOutputStream();
+        ReportExporter.reportPdf(env.reports.report(ReportService.Filter.all()), bos);
+        return bos.toString(StandardCharsets.ISO_8859_1).split("/Type /Page /", -1).length - 1;
     }
 
     // ─── Ambiente ───────────────────────────────────────────────────────────

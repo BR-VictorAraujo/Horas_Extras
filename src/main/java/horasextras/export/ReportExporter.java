@@ -139,6 +139,7 @@ public final class ReportExporter {
 
     private static final float PAGE_W = 842f, PAGE_H = 595f, MARGIN = 36f;   // A4 paisagem, em pontos
     private static final int DPI = 150;
+    private static final float LINE_H = 10.5f;   // altura de cada linha extra de texto nas tabelas
     private static final Color BRAND = new Color(0x13, 0x8A, 0x3E);
     private static final Color INK = new Color(0x1B, 0x23, 0x2E);
     private static final Color MUTED = new Color(0x5F, 0x6B, 0x7A);
@@ -284,7 +285,7 @@ public final class ReportExporter {
                 g.fill(new java.awt.geom.Rectangle2D.Float(MARGIN, y, width, rowH));
                 g.setFont(font(Font.BOLD, 7.5f));
                 g.setColor(MUTED);
-                drawRow(header, w, right, rowH, (r, c) -> MUTED, true);
+                drawHeader(header, w, right, rowH);
                 y += rowH;
             };
             ensure(rowH * 2);
@@ -296,32 +297,95 @@ public final class ReportExporter {
                 y += rowH + 14;
                 return;
             }
+            float bottom = PAGE_H - MARGIN - 14;
             for (String[] r : rows) {
-                if (y + rowH > PAGE_H - MARGIN - 14) {
+                g.setFont(font(Font.PLAIN, 8f));
+                List<List<String>> cells = new ArrayList<>();
+                int total = 1;
+                for (int c = 0; c < r.length; c++) {
+                    cells.add(wrap(r[c], w[c] - 10));
+                    total = Math.max(total, cells.get(c).size());
+                }
+                // a linha cresce conforme o texto e só é dividida se não couber sozinha numa página
+                float full = rowH + (total - 1) * LINE_H;
+                float pageRoom = bottom - (MARGIN + 54 + rowH);
+                if (y + Math.min(full, pageRoom) > bottom) {
                     newPage();
                     head.run();
                 }
-                g.setFont(font(Font.PLAIN, 8f));
-                drawRow(r, w, right, rowH, color, false);
-                g.setColor(LINE);
-                g.setStroke(new BasicStroke(0.5f));
-                g.draw(new java.awt.geom.Line2D.Float(MARGIN, y + rowH, MARGIN + width, y + rowH));
-                y += rowH;
+                int from = 0;
+                while (from < total) {
+                    int fit = Math.max(1, 1 + (int) ((bottom - y - rowH) / LINE_H));
+                    int to = Math.min(total, from + fit);
+                    float h = rowH + (to - from - 1) * LINE_H;
+                    g.setFont(font(Font.PLAIN, 8f));
+                    drawLines(r, cells, from, to, w, right, rowH, color);
+                    g.setColor(LINE);
+                    g.setStroke(new BasicStroke(0.5f));
+                    g.draw(new java.awt.geom.Line2D.Float(MARGIN, y + h, MARGIN + width, y + h));
+                    y += h;
+                    from = to;
+                    if (from < total) {
+                        newPage();
+                        head.run();
+                    }
+                }
             }
             y += 16;
         }
 
-        private void drawRow(String[] cells, float[] w, boolean[] right, float rowH,
-                             java.util.function.BiFunction<String[], Integer, Color> color, boolean header) {
+        private void drawHeader(String[] cells, float[] w, boolean[] right, float rowH) {
             float x = MARGIN;
             FontMetrics fm = g.getFontMetrics();
+            g.setColor(MUTED);
             for (int c = 0; c < cells.length; c++) {
-                String text = clip(header ? cells[c].toUpperCase() : cells[c], w[c] - 10);
-                g.setColor(color.apply(cells, c));
-                float tx = right[c] ? x + w[c] - 5 - fm.stringWidth(text) : x + 5;
-                g.drawString(text, tx, y + rowH - 5.5f);
+                String text = clip(cells[c].toUpperCase(), w[c] - 10);
+                g.drawString(text, right[c] ? x + w[c] - 5 - fm.stringWidth(text) : x + 5, y + rowH - 5.5f);
                 x += w[c];
             }
+        }
+
+        /** Desenha as linhas de texto {@code from} (inclusive) a {@code to} (exclusive) de cada célula. */
+        private void drawLines(String[] row, List<List<String>> cells, int from, int to, float[] w, boolean[] right,
+                               float rowH, java.util.function.BiFunction<String[], Integer, Color> color) {
+            float x = MARGIN;
+            FontMetrics fm = g.getFontMetrics();
+            for (int c = 0; c < cells.size(); c++) {
+                List<String> lines = cells.get(c);
+                g.setColor(color.apply(row, c));
+                for (int i = from; i < Math.min(to, lines.size()); i++) {
+                    String text = lines.get(i);
+                    g.drawString(text, right[c] ? x + w[c] - 5 - fm.stringWidth(text) : x + 5,
+                        y + rowH - 5.5f + (i - from) * LINE_H);
+                }
+                x += w[c];
+            }
+        }
+
+        /** Quebra o texto em linhas que cabem em {@code max}, entre palavras; palavras maiores que a coluna são partidas. */
+        private List<String> wrap(String text, float max) {
+            FontMetrics fm = g.getFontMetrics();
+            List<String> lines = new ArrayList<>();
+            for (String paragraph : (text == null ? "" : text).split("\\R")) {
+                String line = "";
+                for (String word : paragraph.trim().split("\\s+")) {
+                    String joined = line.isEmpty() ? word : line + " " + word;
+                    if (fm.stringWidth(joined) <= max) {
+                        line = joined;
+                        continue;
+                    }
+                    if (!line.isEmpty()) lines.add(line);
+                    while (fm.stringWidth(word) > max && word.length() > 1) {
+                        int n = word.length() - 1;
+                        while (n > 1 && fm.stringWidth(word.substring(0, n)) > max) n--;
+                        lines.add(word.substring(0, n));
+                        word = word.substring(n);
+                    }
+                    line = word;
+                }
+                if (!line.isEmpty()) lines.add(line);
+            }
+            return lines.isEmpty() ? List.of("") : lines;
         }
 
         private String clip(String text, float max) {
